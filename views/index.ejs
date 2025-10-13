@@ -1,37 +1,30 @@
-<%- include("partials/header") %>
-
-<div class="row">
-  <!-- create post form -->
-  <div class="col-md-4">
-    <h4>New Post</h4>
-    <form action="/add" method="POST">
-      <input type="text" name="author" class="form-control mb-2" placeholder="Your name" required>
-      <input type="text" name="title" class="form-control mb-2" placeholder="Title" required>
-      <textarea name="content" class="form-control mb-2" rows="4" placeholder="Write something..." required></textarea>
-      <button type="submit" class="btn btn-primary w-100">Post</button>
-    </form>
-  </div>
-
-  <!-- post list -->
-  <div class="col-md-8">
-    <h4>Posts</h4>
-    <% if (posts.length === 0) { %>
-      <p>No posts yet.</p>
-    <% } %>
-    <% posts.forEach(post => { %>
-      <div class="card mb-3">
-        <div class="card-body">
-          <h5><%= post.title %></h5>
-          <small class="text-muted">By <%= post.author %> • <%= post.date %></small>
-          <p><%= post.content %></p>
-          <a href="/edit/<%= post.id %>" class="btn btn-sm btn-outline-primary">Edit</a>
-          <form action="/delete/<%= post.id %>" method="POST" style="display:inline;">
-            <button class="btn btn-sm btn-outline-danger">Delete</button>
-          </form>
+<!DOCTYPE html>
+<html>
+<head><title>Blog Feed</title><link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet"></head>
+<body class="container mt-5">
+  <h1>Blog Feed</h1>
+  <% if (message) { %><div class="alert alert-info"><%= message %></div><% } %>
+  <% if (user) { %><a href="/signout" class="btn btn-secondary">Sign Out</a><% } else { %><a href="/signin" class="btn btn-primary">Sign In</a> <a href="/signup" class="btn btn-outline-primary">Sign Up</a><% } %>
+  <a href="/new" class="btn btn-success mt-2" <% if (!user) { %>style="display:none;"<% } %>>New Post</a>
+  <div class="row mt-3">
+    <% blogs.forEach(blog => { %>
+      <div class="col-md-6 mb-3">
+        <div class="card">
+          <div class="card-body">
+            <h5 class="card-title"><%= blog.title %></h5>
+            <p class="card-text"><%= blog.body.substring(0, 100) %>...</p>
+            <p class="text-muted">By <%= blog.creator_name %> on <%= blog.date_created.toLocaleDateString() %></p>
+            <a href="/blogs/<%= blog.blog_id %>" class="btn btn-info btn-sm">Read More</a>
+            <% if (user && user.id === blog.creator_user_id) { %>
+              <a href="/blogs/<%= blog.blog_id %>/edit" class="btn btn-warning btn-sm">Edit</a>
+              <form method="POST" action="/blogs/<%= blog.blog_id %>/delete" style="display:inline;">
+                <button type="submit" class="btn btn-danger btn-sm" onclick="return confirm('Delete?')">Delete</button>
+              </form>
+            <% } %>
+          </div>
         </div>
       </div>
     <% }) %>
   </div>
-</div>
-
-<%- include("partials/footer") %>
+</body>
+</html>
