@@ -1,153 +1,101 @@
 const express = require('express');
-const session = require('express-session');
-const { Pool } = require('pg');
-
+const bodyParser = require('body-parser');
+const bcrypt = require('bcrypt');
+const cors = require('cors');
 const app = express();
 const port = 3000;
 
-// DB Pool - tweak user/pw
-const pool = new Pool({
-  user: 'keegangaffney',
-  host: 'localhost',
-  database: 'BlogDB',
-  password: '',  // Empty for trust auth
-  port: 5432,
-});
+app.use(cors({ origin: 'http://localhost:3001' }));  // Enables React calls
+app.use(bodyParser.urlencoded({ extended: true }));
+app.use(express.static('public'));  // Serves your style.css
 
-// Middleware
-app.set('view engine', 'ejs');
-app.use(express.urlencoded({ extended: true }));
-app.use(express.static('public'));
-app.use(session({
-  secret: 'super-secret-key-change-me',
-  resave: false,
-  saveUninitialized: false
-}));
+// Your in-memory posts (added user_id for auth)
+let posts = [
+  { id: 1, title: 'First Post', content: 'This is the content of the first post.', category: 'tech', user_id: 'demo' },
+  { id: 2, title: 'Second Post', content: 'This is the content of the second post.', category: 'lifestyle', user_id: 'demo' }
+];
+let users = [];  // New: For signup/signin
+let nextId = 3;
+let currentUser = null;  // Simple login "session"
 
-// Helpers
-function requireAuth(req, res, next) {
-  if (req.session.user_id) return next();
-  res.redirect('/signin?msg=Please sign in first!');
-}
+// Auth middleware (protects post CRUD)
+const authenticate = (req, res, next) => {
+  if (!currentUser) return res.status(401).json({ error: 'Unauthorized - Log in first' });
+  req.user = currentUser;
+  next();
+};
 
-function ownsBlog(user_id, blog_user_id) {
-  return user_id === blog_user_id;
-}
-
-// Routes
-app.get('/', async (req, res) => {
-  try {
-    const result = await pool.query('SELECT * FROM blogs ORDER BY date_created DESC');
-    res.render('index', { 
-      blogs: result.rows, 
-      user: req.session.user_id ? { id: req.session.user_id } : null,
-      message: req.query.msg 
-    });
-  } catch (err) {
-    res.send('Error loading blogs: ' + err.message);
-  }
-});
-
-app.get('/signup', (req, res) => res.render('signup', { message: req.query.msg }));
+// NEW: Auth Routes (JSON responses)
 app.post('/signup', async (req, res) => {
   const { user_id, password, name } = req.body;
-  try {
-    const check = await pool.query('SELECT * FROM users WHERE user_id = $1', [user_id]);
-    if (check.rows.length > 0) return res.redirect('/signup?msg=User ID already taken!');
-    await pool.query('INSERT INTO users (user_id, password, name) VALUES ($1, $2, $3)', [user_id, password, name]);
-    res.redirect('/signin?msg=Signed up! Now sign in.');
-  } catch (err) {
-    res.redirect('/signup?msg=Signup failed: ' + err.message);
-  }
+  if (users.find(u => u.user_id === user_id)) return res.status(400).json({ error: 'User already exists' });
+  const hashedPw = await bcrypt.hash(password, 10);
+  users.push({ user_id, password: hashedPw, name });
+  res.status(201).json({ message: 'Signed up successfully' });
 });
 
-app.get('/signin', (req, res) => res.render('signin', { message: req.query.msg }));
 app.post('/signin', async (req, res) => {
   const { user_id, password } = req.body;
-  try {
-    const result = await pool.query('SELECT * FROM users WHERE user_id = $1 AND password = $2', [user_id, password]);
-    if (result.rows.length > 0) {
-      req.session.user_id = user_id;
-      res.redirect('/');
-    } else {
-      res.redirect('/signin?msg=Wrong user ID or password!');
-    }
-  } catch (err) {
-    res.redirect('/signin?msg=Signin failed: ' + err.message);
+  const user = users.find(u => u.user_id === user_id);
+  if (!user || !(await bcrypt.compare(password, user.password))) {
+    return res.status(401).json({ error: 'Invalid credentials' });
+  }
+  currentUser = user;
+  res.json({ message: 'Signed in', user: { user_id: user.user_id, name: user.name } });
+});
+
+app.post('/signout', (req, res) => {
+  currentUser = null;
+  res.json({ message: 'Signed out' });
+});
+
+// UPDATED: Your Post Routes (JSON now, with auth & category filter)
+app.get('/posts', (req, res) => {
+  const category = req.query.category;
+  let filteredPosts = posts;
+  if (category && category !== 'all') {
+    filteredPosts = posts.filter(post => post.category === category);
+  }
+  res.json(filteredPosts);  // Was res.render('index')
+});
+
+app.post('/posts', authenticate, (req, res) => {
+  const { title, content, category } = req.body;
+  const newPost = { id: nextId++, title, content, category: category || 'tech', user_id: currentUser.user_id };
+  posts.push(newPost);
+  res.status(201).json(newPost);  // Was res.redirect('/')
+});
+
+app.get('/posts/:id', (req, res) => {
+  const post = posts.find(p => p.id == req.params.id);
+  if (post) {
+    res.json(post);  // Was res.render('show')
+  } else {
+    res.status(404).json({ error: 'Post not found' });
   }
 });
 
-app.get('/signout', (req, res) => {
-  req.session.destroy();
-  res.redirect('/');
-});
-
-app.get('/new', requireAuth, (req, res) => res.render('new', { user: req.session.user_id }));
-
-app.post('/blogs', requireAuth, async (req, res) => {
-  const { title, body } = req.body;
-  try {
-    const userResult = await pool.query('SELECT name FROM users WHERE user_id = $1', [req.session.user_id]);
-    const creator_name = userResult.rows[0].name;
-    await pool.query('INSERT INTO blogs (creator_name, creator_user_id, title, body) VALUES ($1, $2, $3, $4)', 
-      [creator_name, req.session.user_id, title, body]);
-    res.redirect('/');
-  } catch (err) {
-    res.send('Error creating blog: ' + err.message);
+app.put('/posts/:id', authenticate, (req, res) => {
+  const id = parseInt(req.params.id);
+  const postIndex = posts.findIndex(p => p.id === id);
+  if (postIndex === -1 || posts[postIndex].user_id !== currentUser.user_id) {
+    return res.status(403).json({ error: 'Forbidden - Not your post' });
   }
+  const { title, content, category } = req.body;
+  posts[postIndex] = { ...posts[postIndex], title, content, category: category || posts[postIndex].category };
+  res.json(posts[postIndex]);  // New for React updates
 });
 
-app.get('/blogs/:id', async (req, res) => {
-  try {
-    const result = await pool.query('SELECT * FROM blogs WHERE blog_id = $1', [req.params.id]);
-    const blog = result.rows[0];
-    if (!blog) return res.send('Blog not found');
-    res.render('show', { blog, user: req.session.user_id ? { id: req.session.user_id } : null });
-  } catch (err) {
-    res.send('Error: ' + err.message);
+app.delete('/posts/:id', authenticate, (req, res) => {
+  const id = parseInt(req.params.id);
+  const postIndex = posts.findIndex(p => p.id === id);
+  if (postIndex === -1 || posts[postIndex].user_id !== currentUser.user_id) {
+    return res.status(403).json({ error: 'Forbidden - Not your post' });
   }
+  posts.splice(postIndex, 1);
+  res.json({ message: 'Deleted successfully' });  // Was res.redirect('/')
 });
 
-app.get('/blogs/:id/edit', requireAuth, async (req, res) => {
-  try {
-    const result = await pool.query('SELECT * FROM blogs WHERE blog_id = $1', [req.params.id]);
-    const blog = result.rows[0];
-    if (!blog || !ownsBlog(req.session.user_id, blog.creator_user_id)) {
-      return res.send('Not your blog or not found!');
-    }
-    res.render('edit', { blog });
-  } catch (err) {
-    res.send('Error: ' + err.message);
-  }
+app.listen(port, () => {
+  console.log(`Server running at http://localhost:${port}`);
 });
-
-app.post('/blogs/:id', requireAuth, async (req, res) => {
-  const { title, body } = req.body;
-  try {
-    const result = await pool.query('SELECT * FROM blogs WHERE blog_id = $1', [req.params.id]);
-    const blog = result.rows[0];
-    if (!blog || !ownsBlog(req.session.user_id, blog.creator_user_id)) {
-      return res.send('Not your blog!');
-    }
-    await pool.query('UPDATE blogs SET title = $1, body = $2 WHERE blog_id = $3', [title, body, req.params.id]);
-    res.redirect(`/blogs/${req.params.id}`);
-  } catch (err) {
-    res.send('Error updating: ' + err.message);
-  }
-});
-
-app.post('/blogs/:id/delete', requireAuth, async (req, res) => {
-  try {
-    const result = await pool.query('SELECT * FROM blogs WHERE blog_id = $1', [req.params.id]);
-    const blog = result.rows[0];
-    if (!blog || !ownsBlog(req.session.user_id, blog.creator_user_id)) {
-      return res.send('Not your blog!');
-    }
-    await pool.query('DELETE FROM blogs WHERE blog_id = $1', [req.params.id]);
-    res.redirect('/');
-  } catch (err) {
-    res.send('Error deleting: ' + err.message);
-  }
-});
-
-app.listen(port, () => console.log(`App running on http://localhost:${port}`));
