@@ -1,24 +1,31 @@
-import logo from './logo.svg';
-import './App.css';
+import React from 'react';
+import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { AuthProvider, useAuth } from './contexts/AuthContext';
+import Signup from './components/Signup';
+import Signin from './components/Signin';
+import Home from './components/Home';
+import EditPost from './components/EditPost';
+
+function AppContent() {
+  const { user } = useAuth();
+  return (
+    <Router>
+      <Routes>
+        <Route path="/signup" element={<Signup />} />
+        <Route path="/signin" element={<Signin />} />
+        <Route path="/" element={user ? <Home /> : <Navigate to="/signin" />} />
+        <Route path="/edit/:id" element={user ? <EditPost /> : <Navigate to="/signin" />} />
+        <Route path="*" element={<Navigate to={(user ? "/" : "/signin")} />} />
+      </Routes>
+    </Router>
+  );
+}  // <- Closing brace for AppContent
 
 function App() {
   return (
-    <div className="App">
-      <header className="App-header">
-        <img src={logo} className="App-logo" alt="logo" />
-        <p>
-          Edit <code>src/App.js</code> and save to reload.
-        </p>
-        <a
-          className="App-link"
-          href="https://reactjs.org"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Learn React
-        </a>
-      </header>
-    </div>
+    <AuthProvider>
+      <AppContent />
+    </AuthProvider>
   );
 }
 
